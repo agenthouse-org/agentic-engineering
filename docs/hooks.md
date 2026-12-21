@@ -6,7 +6,7 @@ The framework consumes a content-pinned export of `@agenthouse-org/hooks` engine
 
 `hook --vendor claude|cursor|ci` reads JSON from stdin; `--input FILE` supports fixtures and CI. Normalized events use `event: "session"`, `"before-command"` with `command`, or `"after-edit"` with `file`. Session events describe stacks and engineering entry points. Other events require enrollment and a frozen policy.
 
-Configure `hooks.blockNoVerify`, `hooks.protectedBranches` and `hooks.checks`. An inherited mandatory `hooks` rule can protect the definition. Command checks flag recognized Git verification bypasses and force pushes that may affect protected branches. This conservative matcher is not a shell sandbox: aliases and arbitrary programs require platform permissions and server-side branch rules. Successful Claude checks abstain from granting permission.
+Configure `hooks.blockNoVerify`, `hooks.protectedBranches`, `hooks.dynamicShell` and `hooks.checks`. An inherited mandatory `hooks` rule can protect the definition, so an organisation can lock the dynamic shell mode for its repositories. Command checks flag recognized Git verification bypasses and force pushes that may affect protected branches. This conservative matcher is not a shell sandbox: aliases and arbitrary programs require platform permissions and server-side branch rules. Successful Claude checks abstain from granting permission.
 
 Touched-file checks select extensions and invoke an executable with an argument array. `{file}` becomes the relative path, optional `available` skips absent tools, and `timeoutSeconds` bounds execution. Stack modules include examples. Nothing installs or auto-fixes tools. Symlink edit targets inside the repository are rejected. Out-of-repository edits are ignored because touched-file checks apply only to repository files. Whole-project checks remain in CI.
 
@@ -26,7 +26,25 @@ Read the returned paths, then search each actual path explicitly (replace the ex
 rg -n 'input|Input|mapping|Mapping|process\.references|derived|authored' -- 'app/path/ExampleCompiler.php' | head -80
 ```
 
-This also avoids unquoted variable word splitting when filenames contain spaces. Agents should prefer their file-search tools or separate searches with literal paths for this workflow. Quoting the variable alone does not remove the command substitution. The matcher has no dynamic-expansion allow setting; `hooks.blockNoVerify` controls a different restriction. Changes to matcher behavior belong in agenthouse-hooks and must be integrated as a verified, content-pinned dependency update.
+This also avoids unquoted variable word splitting when filenames contain spaces. Agents should prefer their file-search tools or separate searches with literal paths for this workflow. Quoting the variable alone does not remove the command substitution. `hooks.blockNoVerify` controls a different restriction.
+
+### Configuring dynamic shell review
+
+`hooks.dynamicShell.mode` selects how the matcher treats dynamic expansion once no Git restriction matched:
+
+| Mode | Result |
+| --- | --- |
+| `ask` (default) | `review-required` for every expansion, as described above. |
+| `allow-readonly` | No review request when every expansion is provably read-only; otherwise `review-required`. |
+| `deny` | `denied` for every expansion. |
+
+```json
+{"hooks": {"dynamicShell": {"mode": "allow-readonly"}}}
+```
+
+In `allow-readonly`, a command passes only when each expansion outside single quotes is either a plain parameter (`${NAME}`, `${#NAME}`, `${1}`, special parameters) or a command substitution (`$(...)` or backticks) holding one simple command whose leading words match an entry of the read-only list. The substitution must contain no nested expansion, separator, pipe, redirection, subshell or brace group. Arithmetic expansion, default and assignment forms such as `${x:=v}`, indirection and unbalanced syntax still request review. The default list is `pwd`, `whoami`, `basename`, `dirname`, `realpath`, `cat`, `head`, `tail`, `wc`, `ls`, `git rev-parse` and `git ls-files`. `hooks.dynamicShell.readOnly` replaces it; each entry is a word prefix such as `"date +%F"`. Add only commands that cannot write, delete or execute other programs whatever arguments follow the prefix.
+
+Passing this check does not grant permission: a Claude result stays an abstention and the host's own permission rules still decide, so the outer command (for example `rm` around a read-only substitution) is reviewed by the host as usual. Recognized Git violations still take precedence, and a force push whose target is itself an expansion is denied when protected branches are configured. Changes to matcher behavior belong in agenthouse-hooks and must be integrated as a verified, content-pinned dependency update.
 
 Claude, Cursor and CI payload translation are fixture-tested. Native activation is not certified for every host/version; other agents use the CLI through skills. Malformed events return errors, not passing checks.
 

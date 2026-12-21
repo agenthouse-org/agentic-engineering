@@ -218,6 +218,39 @@ test('touched-file checks run only selected extensions with bounded execution',a
   const r=await runtime.handle({event:'after-edit',file:'file.ts'},policy,{root,run:async (...args)=>{calls.push(args);return {code:1,stderr:'failure'};}});
   assert.equal(r.status,'failed');assert.equal(calls.length,1);assert.deepEqual(calls[0][1],['--file','file.ts']);assert.equal(calls[0][2].timeoutSeconds,3);
 });
+test('dynamic shell mode is configurable: ask by default, read-only allowlist, deny',async t=>{
+  const {runtime}=hookRuntime(),D=String.fromCharCode(36),readonly={dynamicShell:{mode:'allow-readonly'}};
+  const status=(command,policy)=>runtime.guard(command,policy,'feature').status;
+  // Default and explicit ask keep today's behaviour.
+  assert.equal(status(`cd ${D}(git rev-parse --show-toplevel)`,{}),'review-required');
+  assert.equal(status(`cd ${D}(git rev-parse --show-toplevel)`,{dynamicShell:{mode:'ask'}}),'review-required');
+  // allow-readonly: the examples from the issue pass without a review prompt.
+  for(const command of [`grep -l x ${D}(git ls-files)`,`cd ${D}(git rev-parse --show-toplevel)`,`echo ${D}{HOME}`,`echo "${D}{#PATH} ${D}{1}"`,'wc -l `git ls-files`',`cat <<EOF\n${D}(pwd)\nEOF`])
+    assert.equal(status(command,readonly),'allowed',command);
+  const allowed=runtime.guard(`grep -l x ${D}(git ls-files)`,readonly,'feature');
+  assert.deepEqual(JSON.parse(runtime.render('claude','before-command',allowed).stdout),{});
+  assert.equal(runtime.render('ci','before-command',allowed).exitCode,0);
+  // Anything not provably a single read-only command still asks.
+  for(const command of [`echo ${D}(date)`,`echo ${D}(rm -rf build)`,`echo ${D}(git ls-files | xargs rm)`,`echo ${D}(git ls-files > out)`,`echo ${D}(git ls-files; rm x)`,
+    `echo ${D}(cat ${D}(git ls-files))`,`echo ${D}{x:=value}`,`echo ${D}{!name}`,`echo ${D}((1+2))`,`echo ${D}(git rev-parse`,'echo `pwd',`FOO=1 ${D}(env)`,`echo ${D}(git -C .. ls-files)`])
+    assert.equal(status(command,readonly),'review-required',command);
+  // Git policy denials still win, including inside a substitution or with a read-only expansion around it.
+  assert.equal(status(`echo ${D}(pwd); git commit --no-verify`,readonly),'denied');
+  assert.equal(status(`git push --force origin ${D}(git rev-parse --abbrev-ref HEAD)`,{...readonly,protectedBranches:['main']}),'denied');
+  // A custom list replaces the defaults.
+  assert.equal(status(`echo ${D}(date +%F)`,{dynamicShell:{mode:'allow-readonly',readOnly:['date +%F']}}),'allowed');
+  assert.equal(status(`echo ${D}(pwd)`,{dynamicShell:{mode:'allow-readonly',readOnly:['date +%F']}}),'review-required');
+  // deny turns every expansion into a denial; commands without expansion are unaffected.
+  const denied=runtime.guard(`echo ${D}(pwd)`,{dynamicShell:{mode:'deny'}},'feature');
+  assert.equal(denied.status,'denied');assert.match(denied.reason,/hooks\.dynamicShell\.mode/);
+  assert.equal(JSON.parse(runtime.render('claude','before-command',denied).stdout).hookSpecificOutput.permissionDecision,'deny');
+  assert.equal(status('echo literal',{dynamicShell:{mode:'deny'}}),'allowed');
+  // The policy flows from the frozen configuration into the native hook.
+  const root=setup(t);config(root,c=>{c.hooks={...c.hooks,dynamicShell:{mode:'allow-readonly'}};});
+  write(path.join(root,'event.json'),{hook_event_name:'PreToolUse',tool_name:'Bash',tool_input:{command:`cd ${D}(git rev-parse --show-toplevel)`}});
+  assert.deepEqual(JSON.parse((await hook(root,{vendor:'claude',input:'event.json'})).stdout),{});
+  assert.throws(()=>config(root,c=>{c.hooks.dynamicShell={mode:'always'};}),/invalid value/);
+});
 test('second upstream skill is immutable, pinnable and can be checked independently',t=>{
   const root=setup(t),lock=dependencyStatus(root);assert.equal(lock.dependencies['web-usability-conformity'].version,'0.1.0');
   const policy=pinDependency(root,false,'web-usability-conformity');assert.ok(policy.pins['web-usability-conformity']);assert.equal(policy.pins['frontend-acceptance'],undefined);

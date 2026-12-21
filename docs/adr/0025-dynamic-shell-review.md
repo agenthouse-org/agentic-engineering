@@ -15,3 +15,9 @@ The hook does not execute substitutions, certify their safety, or provide a comp
 The implementation lives in agenthouse-hooks and is consumed through its content-pinned export. Regression tests cover the reported search, each vendor translation, non-passing CI review, policy denial precedence, malformed commands, and quoted heredoc literals. Native host UI behavior is documented by the vendors but is not certified by these fixture tests.
 
 Host contracts: [Claude PreToolUse decision control](https://code.claude.com/docs/en/hooks#pretooluse-decision-control) and [Cursor shell hooks](https://cursor.com/docs/hooks).
+
+## Amendment: configurable mode
+
+Status: proposed, following [issue #7](https://github.com/agenthouse-org/agentic-engineering/issues/7). Teams reported constant review prompts for read-only substitutions such as `$(git ls-files)`; the only escape, removing the hooks, also dropped the Git guards.
+
+`hooks.dynamicShell.mode` keeps `ask` as the default and adds `allow-readonly` and `deny`. `allow-readonly` stops requesting review only when every expansion is a plain parameter or a single command matching a read-only word-prefix list (default or `hooks.dynamicShell.readOnly`); everything else still requests review. A passing result remains an abstention, so the host keeps the approval of the outer command. `deny` suits noninteractive runs that should fail fast instead of waiting for a reviewer. Git denials keep precedence, and a force push to an expanded target is denied when protected branches are configured. An inherited mandatory `hooks` rule can lock the mode.

@@ -47,6 +47,73 @@ function hasDynamicExpansion(command) {
   }
   return false;
 }
+// Read-only defaults for hooks.dynamicShell.mode "allow-readonly". Each entry is a word prefix of the substituted command.
+const READ_ONLY_COMMANDS=['pwd','whoami','basename','dirname','realpath','cat','head','tail','wc','ls',
+  'git rev-parse','git ls-files'];
+function closing(command,start,open,close) {
+  let depth=1,single=false,double=false,escaped=false;
+  for(let i=start;i<command.length;i++) {
+    const char=command[i];
+    if(escaped) {escaped=false;continue;}
+    if(char==='\\' && !single) {escaped=true;continue;}
+    if(char==="'" && !double) {single=!single;continue;}
+    if(char==='"' && !single) {double=!double;continue;}
+    if(single || double) continue;
+    if(char===open) depth++;
+    if(char===close && --depth===0) return i;
+  }
+  return -1;
+}
+// Lists the expansions outside single quotes, or returns null when the command cannot be split reliably.
+function dynamicExpansions(command) {
+  const found=[];
+  let single=false,double=false,escaped=false;
+  for(let i=0;i<command.length;i++) {
+    const char=command[i];
+    if(escaped) {escaped=false;continue;}
+    if(char==='\\' && !single) {escaped=true;continue;}
+    if(char==="'" && !double) {single=!single;continue;}
+    if(char==='"' && !single) {double=!double;continue;}
+    if(single) continue;
+    if(char==='`') {
+      let end=i+1;
+      while(end<command.length && command[end]!=='`') end+=command[end]==='\\'?2:1;
+      if(end>=command.length) return null;
+      found.push({kind:'command',body:command.slice(i+1,end)});i=end;continue;
+    }
+    if(char!=='$') continue;
+    if(command[i+1]==='(') {
+      if(command[i+2]==='(') return null;
+      const end=closing(command,i+2,'(',')');
+      if(end<0) return null;
+      found.push({kind:'command',body:command.slice(i+2,end)});i=end;continue;
+    }
+    if(command[i+1]==='{') {
+      const end=command.indexOf('}',i+2);
+      if(end<0) return null;
+      found.push({kind:'parameter',body:command.slice(i+2,end)});i=end;
+    }
+  }
+  return found;
+}
+function readOnlyExpansion(expansion,allowed) {
+  if(expansion.kind==='parameter') return /^#?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[#?$!@*-])$/.test(expansion.body);
+  const body=expansion.body.trim();
+  // One simple command only: no nesting, separators, pipes, redirections or background jobs.
+  if(!body || /[$`;&|<>(){}\r\n]/.test(body)) return false;
+  const words=tokens(body);
+  return allowed.some(entry=>{const prefix=entry.trim().split(/\s+/);return prefix.every((w,i)=>words[i]===w);});
+}
+function dynamicShellResult(command,settings) {
+  const mode=settings.mode || 'ask';
+  if(mode==='deny') return {status:'denied',reason:'Dynamic shell expansion is disabled by hooks.dynamicShell.mode; use literal paths or separate commands'};
+  if(mode==='allow-readonly') {
+    const expansions=dynamicExpansions(command);
+    const allowed=Array.isArray(settings.readOnly)?settings.readOnly:READ_ONLY_COMMANDS;
+    if(expansions && expansions.every(e=>readOnlyExpansion(e,allowed))) return {status:'allowed',reason:'Dynamic shell expansion matched the read-only allowlist; host permissions still apply'};
+  }
+  return {status:'review-required',reason:'Dynamic shell expansion needs host permission review; the engineering matcher cannot determine the expanded command'};
+}
 function tokens(command) {
   if (typeof command !== 'string') throw Error('Missing command');
   // Ignore literal examples in quoted heredocs, but keep unquoted heredocs dynamic.
@@ -68,11 +135,12 @@ function guard(command, policy, branch) {
       if(force && protectedBranches.length) {
         const refs=push.filter(t=>!t.startsWith('-'));
         const target=refs.length>1?refs.slice(1).map(t=>t.replace(/^\+/,'').split(':').at(-1).replace(/^refs\/heads\//,'')):[branch];
-        if(segment.includes('-C') || segment.includes('--git-dir') || push.includes('--all') || push.includes('--mirror') || target.some(t=>!t || t==='HEAD' || t.includes('*') || protectedBranches.includes(t)))return {status:'denied',reason:'Force push may rewrite a protected branch'};
+        if(segment.includes('-C') || segment.includes('--git-dir') || push.includes('--all') || push.includes('--mirror') || target.some(t=>!t || t==='HEAD' || t.includes('*') || /[$`]/.test(t) || protectedBranches.includes(t)))return {status:'denied',reason:'Force push may rewrite a protected branch'};
       }
     }
   }
-  if (hasDynamicExpansion(maskQuotedHeredocBodies(command))) return {status:'review-required',reason:'Dynamic shell expansion needs host permission review; the engineering matcher cannot determine the expanded command'};
+  const masked=maskQuotedHeredocBodies(command);
+  if (hasDynamicExpansion(masked)) return dynamicShellResult(masked,policy.dynamicShell || {});
   return {status:'allowed',reason:'No configured command restriction matched'};
 }
 async function handle(event, policy, context) {
