@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "package": "@agenthouse-org/hooks",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "contractVersion": 1,
   "sourcePath": "src/engineering.js",
   "files": {
-    "engineering.cjs": "537a060c439ab0c1f5ccb3399610866a6446ecf03c5e728187c9c6245785da62",
+    "engineering.cjs": "2c3e5ba400fe35ae0a022d689c5ccc265407b79b17c0b8fd91b93909393b6e23",
     "LICENSE": "1de93a99cb83dcd09cfabd61e2452bfb821f6f8d42f3b523b1eeaf7da28e1812"
   }
 }

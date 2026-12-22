@@ -14,7 +14,7 @@ Use node .agenthouse/run.mjs when the target is enrolled. First check for .agent
 
 Use CLI help to confirm supported options. Ask only for required information missing from context. Existing user authorization persists; do not request it again. Skill invocation does not bypass host permissions or governance. Report actual output and unresolved limitations; do not claim a command ran if tools are unavailable.
 
-Print native settings and inspect existing host configuration before activation. Merge the intended handlers, preserving unrelated hooks and avoiding duplicates. The host may require trust or review before activation.
+Print native settings and inspect existing host configuration before activation. Merge the intended handlers, preserving unrelated hooks and avoiding duplicates. The host may require trust or review before activation. Before installing, explain hooks.dynamicShell.mode (ask by default; allow-readonly, host or deny) from docs/hooks.md and let the user choose; record a non-default choice in .agenthouse/config.json, or leave it to organisation policy when that policy sets it.
 
 CLI reference:
 
