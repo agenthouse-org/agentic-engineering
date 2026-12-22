@@ -473,6 +473,7 @@
               "enum": [
                 "ask",
                 "allow-readonly",
+                "host",
                 "deny"
               ]
             },

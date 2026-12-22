@@ -20,4 +20,12 @@ Host contracts: [Claude PreToolUse decision control](https://code.claude.com/doc
 
 Status: proposed, following [issue #7](https://github.com/agenthouse-org/agentic-engineering/issues/7). Teams reported constant review prompts for read-only substitutions such as `$(git ls-files)`; the only escape, removing the hooks, also dropped the Git guards.
 
-`hooks.dynamicShell.mode` keeps `ask` as the default and adds `allow-readonly` and `deny`. `allow-readonly` stops requesting review only when every expansion is a plain parameter or a single command matching a read-only word-prefix list (default or `hooks.dynamicShell.readOnly`); everything else still requests review. A passing result remains an abstention, so the host keeps the approval of the outer command. `deny` suits noninteractive runs that should fail fast instead of waiting for a reviewer. Git denials keep precedence, and a force push to an expanded target is denied when protected branches are configured. An inherited mandatory `hooks` rule can lock the mode.
+`hooks.dynamicShell.mode` keeps `ask` as the default and adds `allow-readonly`, `host` and `deny`.
+
+- **`allow-readonly`** stops requesting review only when every expansion is a side-effect-free parameter form, or a pipeline of commands from a read-only word-prefix list (default, or `hooks.dynamicShell.readOnly`) without options that write or run programs. Everything else still requests review.
+- **`host`** delegates expansion review to the host's permission rules, for hosts that review commands themselves.
+- **`deny`** suits noninteractive runs that should fail fast.
+
+A passing result remains an abstention in every mode, so the host keeps the approval of the whole command. Git denials keep precedence, and a force push to an expanded target is denied when protected branches are configured. An inherited mandatory `hooks` rule can lock the mode. The review message names the setting, so users know it is configurable.
+
+Evidence from one team (about a month of Claude transcripts, about 400 review prompts) was that every prompt was approved. Widening the read-only rules addresses about half of them. `host` addresses all of them where the host reviews commands itself.

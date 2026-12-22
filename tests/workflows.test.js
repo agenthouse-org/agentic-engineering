@@ -218,28 +218,39 @@ test('touched-file checks run only selected extensions with bounded execution',a
   const r=await runtime.handle({event:'after-edit',file:'file.ts'},policy,{root,run:async (...args)=>{calls.push(args);return {code:1,stderr:'failure'};}});
   assert.equal(r.status,'failed');assert.equal(calls.length,1);assert.deepEqual(calls[0][1],['--file','file.ts']);assert.equal(calls[0][2].timeoutSeconds,3);
 });
-test('dynamic shell mode is configurable: ask by default, read-only allowlist, deny',async t=>{
+test('dynamic shell mode is configurable: ask by default, read-only allowlist, host, deny',async t=>{
   const {runtime}=hookRuntime(),D=String.fromCharCode(36),readonly={dynamicShell:{mode:'allow-readonly'}};
   const status=(command,policy)=>runtime.guard(command,policy,'feature').status;
-  // Default and explicit ask keep today's behaviour.
-  assert.equal(status(`cd ${D}(git rev-parse --show-toplevel)`,{}),'review-required');
+  // Default and explicit ask keep today's behaviour and tell the user how to configure it.
+  const asked=runtime.guard(`cd ${D}(git rev-parse --show-toplevel)`,{},'feature');
+  assert.equal(asked.status,'review-required');assert.match(asked.reason,/hooks\.dynamicShell\.mode/);
   assert.equal(status(`cd ${D}(git rev-parse --show-toplevel)`,{dynamicShell:{mode:'ask'}}),'review-required');
-  // allow-readonly: the examples from the issue pass without a review prompt.
-  for(const command of [`grep -l x ${D}(git ls-files)`,`cd ${D}(git rev-parse --show-toplevel)`,`echo ${D}{HOME}`,`echo "${D}{#PATH} ${D}{1}"`,'wc -l `git ls-files`',`cat <<EOF\n${D}(pwd)\nEOF`])
+  // allow-readonly: read-only lookups pass without a review prompt.
+  for(const command of [`grep -l x ${D}(git ls-files)`,`cd ${D}(git rev-parse --show-toplevel)`,`echo ${D}{HOME}`,`echo "${D}{#PATH} ${D}{1}"`,'wc -l `git ls-files`',`cat <<EOF\n${D}(pwd)\nEOF`,
+    `f=${D}(grep -rln "class Example" app 2>/dev/null | head -5); grep -n mapping ${D}f`,`n=${D}(dirname "${D}(readlink -f "${D}(which npm)")")`,`v=${D}(git -C ../repo log --oneline -1)`,
+    `echo ${D}(grep "a|b;c" file)`,`echo "${D}(cat ${D}f)"`,`for d in */; do d=${D}{d%/}; echo ${D}{d##*-}; done`,`echo "exit=${D}{PIPESTATUS[0]} ${D}{#list[@]} ${D}{x:-${D}HOME} ${D}{x:0:3} ${D}{x:=v} ${D}{!name}"`,
+    `echo ${D}(git diff --name-only main | sort | head)`,`echo ${D}(find . -name '*.ts' | wc -l)`])
     assert.equal(status(command,readonly),'allowed',command);
   const allowed=runtime.guard(`grep -l x ${D}(git ls-files)`,readonly,'feature');
   assert.deepEqual(JSON.parse(runtime.render('claude','before-command',allowed).stdout),{});
   assert.equal(runtime.render('ci','before-command',allowed).exitCode,0);
-  // Anything not provably a single read-only command still asks.
-  for(const command of [`echo ${D}(date)`,`echo ${D}(rm -rf build)`,`echo ${D}(git ls-files | xargs rm)`,`echo ${D}(git ls-files > out)`,`echo ${D}(git ls-files; rm x)`,
-    `echo ${D}(cat ${D}(git ls-files))`,`echo ${D}{x:=value}`,`echo ${D}{!name}`,`echo ${D}((1+2))`,`echo ${D}(git rev-parse`,'echo `pwd',`FOO=1 ${D}(env)`,`echo ${D}(git -C .. ls-files)`])
+  // Anything not provably read-only still asks: writes, other programs, separators, arithmetic.
+  for(const command of [`echo ${D}(rm -rf build)`,`echo ${D}(git ls-files | xargs rm)`,`echo ${D}(git ls-files > out)`,`echo ${D}(git ls-files; rm x)`,`echo ${D}(git ls-files && rm x)`,
+    `echo ${D}(find . -delete)`,`echo ${D}(find . -exec rm {} +)`,`echo ${D}(sort -o out in)`,`echo ${D}(sort --compress-program=sh in)`,`echo ${D}(git log --output=x)`,`echo ${D}(git diff --ext-diff)`,
+    `echo ${D}(date -s now)`,`echo ${D}(cat ${D}(rm x))`,`echo ${D}(glab api projects)`,`echo ${D}(curl -s host)`,`echo ${D}(FOO=1 git log)`,`echo ${D}(git -c core.pager=sh log)`,
+    `echo ${D}{a[${D}i]}`,`echo ${D}{x:${D}y}`,`echo ${D}{x:-${D}(rm x)}`,`echo ${D}((1+2))`,`echo ${D}(git rev-parse`,'echo `pwd',`echo ${D}(cat <(rm x))`,`echo ${D}(grep x 2>err)`])
     assert.equal(status(command,readonly),'review-required',command);
   // Git policy denials still win, including inside a substitution or with a read-only expansion around it.
   assert.equal(status(`echo ${D}(pwd); git commit --no-verify`,readonly),'denied');
   assert.equal(status(`git push --force origin ${D}(git rev-parse --abbrev-ref HEAD)`,{...readonly,protectedBranches:['main']}),'denied');
+  assert.equal(status(`git push --force origin ${D}(git rev-parse --abbrev-ref HEAD)`,{dynamicShell:{mode:'host'},protectedBranches:['main']}),'denied');
   // A custom list replaces the defaults.
   assert.equal(status(`echo ${D}(date +%F)`,{dynamicShell:{mode:'allow-readonly',readOnly:['date +%F']}}),'allowed');
   assert.equal(status(`echo ${D}(pwd)`,{dynamicShell:{mode:'allow-readonly',readOnly:['date +%F']}}),'review-required');
+  // host leaves every expansion to the host's own permission rules; the Claude result stays an abstention.
+  const host=runtime.guard(`echo ${D}(glab api projects)`,{dynamicShell:{mode:'host'}},'feature');
+  assert.equal(host.status,'allowed');assert.deepEqual(JSON.parse(runtime.render('claude','before-command',host).stdout),{});
+  assert.equal(status('git commit --no-verify',{dynamicShell:{mode:'host'}}),'denied');
   // deny turns every expansion into a denial; commands without expansion are unaffected.
   const denied=runtime.guard(`echo ${D}(pwd)`,{dynamicShell:{mode:'deny'}},'feature');
   assert.equal(denied.status,'denied');assert.match(denied.reason,/hooks\.dynamicShell\.mode/);

@@ -30,21 +30,29 @@ This also avoids unquoted variable word splitting when filenames contain spaces.
 
 ### Configuring dynamic shell review
 
-`hooks.dynamicShell.mode` selects how the matcher treats dynamic expansion once no Git restriction matched:
+`hooks.dynamicShell.mode` selects how the matcher treats dynamic expansion once no Git restriction matched. The review message names this setting, so users who see the prompt know it can be changed.
 
-| Mode | Result |
-| --- | --- |
-| `ask` (default) | `review-required` for every expansion, as described above. |
-| `allow-readonly` | No review request when every expansion is provably read-only; otherwise `review-required`. |
-| `deny` | `denied` for every expansion. |
+| Mode | Result | Fits |
+| --- | --- | --- |
+| `ask` (default) | `review-required` for every expansion, as described above. | Teams that want a human look at every expansion. |
+| `allow-readonly` | No review request when every expansion is provably read-only; otherwise `review-required`. | Most interactive teams: routine lookups stop prompting, everything else still asks. |
+| `host` | No review request for expansions; the host's own permission rules decide. | Hosts with their own command review (for example an automatic permission reviewer or a curated allow list). |
+| `deny` | `denied` for every expansion. | Noninteractive runs that should fail fast instead of waiting for a reviewer. |
 
 ```json
 {"hooks": {"dynamicShell": {"mode": "allow-readonly"}}}
 ```
 
-In `allow-readonly`, a command passes only when each expansion outside single quotes is either a plain parameter (`${NAME}`, `${#NAME}`, `${1}`, special parameters) or a command substitution (`$(...)` or backticks) holding one simple command whose leading words match an entry of the read-only list. The substitution must contain no nested expansion, separator, pipe, redirection, subshell or brace group. Arithmetic expansion, default and assignment forms such as `${x:=v}`, indirection and unbalanced syntax still request review. The default list is `pwd`, `whoami`, `basename`, `dirname`, `realpath`, `cat`, `head`, `tail`, `wc`, `ls`, `git rev-parse` and `git ls-files`. `hooks.dynamicShell.readOnly` replaces it; each entry is a word prefix such as `"date +%F"`. Add only commands that cannot write, delete or execute other programs whatever arguments follow the prefix.
+Set it in `.agenthouse/config.json`, or in organisation policy for all repositories. An inherited mandatory `hooks` rule locks it.
 
-Passing this check does not grant permission: a Claude result stays an abstention and the host's own permission rules still decide, so the outer command (for example `rm` around a read-only substitution) is reviewed by the host as usual. Recognized Git violations still take precedence, and a force push whose target is itself an expansion is denied when protected branches are configured. Changes to matcher behavior belong in agenthouse-hooks and must be integrated as a verified, content-pinned dependency update.
+In `allow-readonly`, a command passes only when each expansion outside single quotes is read-only:
+
+- **Parameters:** `${NAME}`, `${#NAME}`, `${1}`, special parameters, literal subscripts (`${PIPESTATUS[0]}`, `${list[@]}`), literal offsets (`${x:0:3}`), and the default, assignment, pattern and case forms (`${x:-$HOME}`, `${d%/}`, `${x//a/b}`) whose words hold no substitution. Variable subscripts and offsets such as `${a[$i]}` or `${x:$n}` still ask, because bash evaluates them arithmetically.
+- **Command substitutions** (`$(...)` or backticks): a pipeline whose every segment starts with an entry of the read-only list. Quoted text is data. Read-only nested substitutions and `$NAME` are allowed, as are `git -C <dir>` and discarding output to `/dev/null` or `2>&1`. Separators (`;`, `&&`, `||`, `&`), other redirections, subshells, process substitution, leading variable assignments and arithmetic expansion still ask.
+
+The default list is `pwd`, `whoami`, `id`, `date`, `basename`, `dirname`, `realpath`, `readlink`, `which`, `stat`, `du`, `ls`, `cat`, `head`, `tail`, `wc`, `cut`, `tr`, `sort`, `seq`, `echo`, `printf`, `grep`, `egrep`, `fgrep`, `jq`, `find`, and the Git reads `rev-parse`, `ls-files`, `log`, `diff`, `show`, `status`, `merge-base`, `describe`, `rev-list`, `cat-file`, `branch --show-current`, `config --get` and `remote get-url`. Options that write or run programs disqualify a segment: `find -exec/-execdir/-ok/-delete/-fprint…`, `git --output/--ext-diff`, `sort -o/--compress-program` and `date -s`. `hooks.dynamicShell.readOnly` replaces the list; each entry is a word prefix such as `"date +%F"`. Add only commands that cannot write, delete or execute other programs whatever arguments follow the prefix (not `xargs`, `awk`, `sed`, `env`, `rg` or `uniq`).
+
+Passing this check, and `host` mode, do not grant permission. A Claude result stays an abstention and the host's own permission rules decide, so the outer command (for example `rm` around a read-only substitution) is reviewed by the host as usual. Recognized Git violations take precedence in every mode, and a force push whose target is itself an expansion is denied when protected branches are configured. Changes to matcher behavior belong in agenthouse-hooks and must be integrated as a verified, content-pinned dependency update.
 
 Claude, Cursor and CI payload translation are fixture-tested. Native activation is not certified for every host/version; other agents use the CLI through skills. Malformed events return errors, not passing checks.
 
