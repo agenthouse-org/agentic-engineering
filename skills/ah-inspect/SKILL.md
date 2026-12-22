@@ -4,7 +4,7 @@ description: "List files touched by a commit or range, candidate tests, new supp
 license: MIT
 ---
 
-Generated from ah-engineering 1.16.0.
+Generated from ah-engineering 1.17.0.
 
 # agenthouse inspect
 
